@@ -30,7 +30,7 @@ EQ_MIN_MAG = 1.0
 # Meshtastic Node Configuration
 NODE_IP = "192.168.50.46"
 CHANNEL_INDEX = 5  # Ensure this matches your target channel
-MAX_CHARS = 200
+MAX_BYTES = 200
 
 # State Tracking (Deduplication)
 STATE_FILE = "last_eq_id.txt"
@@ -61,6 +61,33 @@ def fetch_latest_earthquake():
         logger.error(f"Failed to fetch API payload: {e}")
         return None, None
 
+def format_message(title, eq_type, tsunami, url):
+    header = f"⚠️{eq_type.capitalize()}:⚠️\nⓘ "
+    footer = f"\n🌊 {'✅Yes' if tsunami == 1 else '❌No'}\n🔗 [USGS]({url})"
+    available_title_bytes = MAX_BYTES - len((header + footer).encode("utf-8"))
+
+    if available_title_bytes < 0:
+        logger.error("Fixed message header and footer exceed the %d-byte limit.", MAX_BYTES)
+        return None
+
+    encoded_title = title.encode("utf-8")
+    if len(encoded_title) > available_title_bytes:
+        if available_title_bytes >= 3:
+            title_prefix = encoded_title[:available_title_bytes - 3].decode("utf-8", errors="ignore").rstrip()
+            trimmed_title = title_prefix + "..."
+        else:
+            trimmed_title = encoded_title[:available_title_bytes].decode("utf-8", errors="ignore")
+    else:
+        trimmed_title = title
+
+    message = f"{header}{trimmed_title}{footer}"
+    logger.info(
+        "Formatted message payload (%d bytes):\n%s",
+        len(message.encode("utf-8")),
+        message,
+    )
+    return message
+
 def main():
     logger.info("Starting Meshtastic Earthquake monitor...")
 
@@ -84,15 +111,9 @@ def main():
     eq_type = eq_data.get("type", "earthquake")
     tsunami = eq_data.get("tsunami", 0)
 
-    # Format to display title and link on separate rows
-    message = f"⚠️{eq_type.capitalize()}:⚠️\nⓘ {title}\n🌊 {'✅Yes' if tsunami == 1 else '❌No'}\n🔗 [https://usgs.gov]({url})"
-    logger.info(f"Formatted message payload:\n{message}")
-
-    if len(message) > MAX_CHARS:
-        logger.warning(f"Message exceeds {MAX_CHARS} characters ({len(message)} chars). Truncating.")
-        message = message[:MAX_CHARS]
-    else:
-        logger.info(f"Message length validation passed: {len(message)} characters.")
+    message = format_message(title, eq_type, tsunami, url)
+    if message is None:
+        return
 
     logger.info(f"Connecting to Meshtastic node at TCP {NODE_IP}...")
     try:
